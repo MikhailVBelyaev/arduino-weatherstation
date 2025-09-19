@@ -1,0 +1,38 @@
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+
+
+# Virtual environment
+venv/
+.env/
+
+# Logs
+*.log
+weatherstation.log
+
+# Data files
+*.csv
+
+# Jupyter / VSCode
+.ipynb_checkpoints/
+.vscode/
+
+# System files
+.DS_Store
+Thumbs.db
+
+# Docker
+*.pid
+*.seed
+*.bak
+*.swp
+*.tmp
+*.lock
+
+# Kafka / Confluent generated data (if persisted locally)
+data/
