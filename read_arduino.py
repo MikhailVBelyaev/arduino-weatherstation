@@ -60,7 +60,7 @@ with open(csv_file, mode='a', newline='') as file:
 
     try:
         with serial.Serial(SERIAL_PORT, BAUD_RATE, timeout=1) as ser, \
-             serial.Serial('/dev/ttyUSB0', 9600, timeout=2) as nano_ser:
+             serial.Serial('/dev/ttyUSB1', 9600, timeout=2) as nano_ser:
 
             logger.info(f"Listening to {SERIAL_PORT}...")
             time.sleep(2)  # wait for Arduino to reset

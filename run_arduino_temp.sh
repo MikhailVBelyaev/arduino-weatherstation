@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Navigate to project directory
-cd ~/Projects/arduino_weatherstation || exit
+cd ~/Projects/arduino-weatherstation || exit
 
 # Activate virtual environment
 source venv/bin/activate

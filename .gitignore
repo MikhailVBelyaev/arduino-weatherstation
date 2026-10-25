@@ -36,3 +36,6 @@ Thumbs.db
 
 # Kafka / Confluent generated data (if persisted locally)
 data/
+
+*.log
+*.log.*
