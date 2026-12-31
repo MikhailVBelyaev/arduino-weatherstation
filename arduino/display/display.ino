@@ -1,4 +1,5 @@
 #include <LedControl.h>
+#include <stdlib.h>
 
 // Pin setup
 const int dataIn = 11;
@@ -9,8 +10,9 @@ const int load = 10;
 LedControl lc = LedControl(dataIn, clk, load, 1);
 
 // Global temperature and humidity values
-int temp = 40;
-int humidity = 42;
+int temp = 0;
+int humidity = 0;
+bool hasReading = false;
 
 // Digits 0–9
 byte digits[10][8] = {
@@ -57,71 +59,93 @@ void setup() {
 }
 
 void loop() {
-  checkSerialInput();             // Update temp/humidity if new input
-  displayTemperatureAndHumidity();
+  checkSerialInput();
+  unsigned long now = millis();
+  static unsigned long lastAnnouncement = 0;
+  static bool announced = false;
+  if (!announced || now - lastAnnouncement >= 2000) {
+    Serial.println("WEATHER DISPLAY 1");
+    announced = true;
+    lastAnnouncement = now;
+  }
+  if (hasReading) {
+    displayTemperatureAndHumidity(now);
+  }
+}
+
+void parseInput(const char *input) {
+  if (input[0] != 'T' || input[1] != ':') {
+    return;
+  }
+  char *end;
+  long newTemp = strtol(input + 2, &end, 10);
+  if (end == input + 2 || end[0] != ' ' || end[1] != 'H' || end[2] != ':') {
+    return;
+  }
+  const char *humidityStart = end + 3;
+  long newHum = strtol(humidityStart, &end, 10);
+  if (end != humidityStart && *end == '\0' &&
+      newTemp >= 0 && newTemp <= 99 && newHum >= 0 && newHum <= 100) {
+    temp = newTemp;
+    humidity = newHum;
+    hasReading = true;
+  }
 }
 
 void checkSerialInput() {
-  static String inputString = "";
+  static char input[24];
+  static byte length = 0;
+  static bool overflow = false;
   while (Serial.available() > 0) {
     char inChar = (char)Serial.read();
     if (inChar == '\n' || inChar == '\r') {
-      parseInput(inputString);
-      inputString = "";
+      if (length > 0 && !overflow) {
+        input[length] = '\0';
+        parseInput(input);
+      }
+      length = 0;
+      overflow = false;
+    } else if (length < sizeof(input) - 1 && inChar != '\0' && !overflow) {
+      input[length++] = inChar;
     } else {
-      inputString += inChar;
+      overflow = true;
     }
   }
 }
 
-void parseInput(String input) {
-  input.trim();
-  if (input.startsWith("T:") && input.indexOf("H:") > 0) {
-    int tIndex = input.indexOf("T:") + 2;
-    int hIndex = input.indexOf("H:") + 2;
-    String tempStr = input.substring(tIndex, input.indexOf(" ", tIndex));
-    String humStr = input.substring(hIndex);
-    int newTemp = tempStr.toInt();
-    int newHum = humStr.toInt();
-    if (newTemp >= 0 && newTemp <= 99 && newHum >= 0 && newHum <= 99) {
-      temp = newTemp;
-      humidity = newHum;
-    }
+void displayTemperatureAndHumidity(unsigned long now) {
+  // Alternate glyphs with blanks. Humidity uses an extra digit at 100%.
+  static const unsigned int duration[] = {
+    2000, 500, 2000, 500, 2000, 3000, 2000, 500, 2000, 500, 2000, 500, 2000, 3000
+  };
+  static byte frame = 0;
+  static unsigned long started = 0;
+  static unsigned int hold = 0;
+  static int shownTemp = 0;
+  static int shownHumidity = 0;
+  if (now - started < hold) {
+    return;
   }
-}
-
-void displayTemperatureAndHumidity() {
-  // --- Display temperature ---
-  displayDigit(temp / 10);       // Tens digit
-  delay(2000);
-  lc.clearDisplay(0);
-  delay(500);                    // Brief blank between digits
-
-  displayDigit(temp % 10);       // Units digit
-  delay(2000);
-  lc.clearDisplay(0);
-  delay(500);                    // Brief blank before 'C'
-
-  displayCharacter(C);           // Show 'C'
-  delay(2000);
-  lc.clearDisplay(0);
-  delay(3000);                   // Longer pause after 'C'
-
-  // --- Display humidity ---
-  displayDigit(humidity / 10);   // Tens digit
-  delay(2000);
-  lc.clearDisplay(0);
-  delay(500);                    // Brief blank between digits
-
-  displayDigit(humidity % 10);   // Units digit
-  delay(2000);
-  lc.clearDisplay(0);
-  delay(500);                    // Brief blank before '%'
-
-  displayCharacter(percent);     // Show '%'
-  delay(2000);
-  lc.clearDisplay(0);
-  delay(3000);                   // Longer pause before next cycle
+  if (frame == 0) {
+    shownTemp = temp;
+    shownHumidity = humidity;
+  }
+  if (frame == 6 && shownHumidity < 100) {
+    frame = 8;
+  }
+  switch (frame) {
+    case 0: displayDigit(shownTemp / 10); break;
+    case 2: displayDigit(shownTemp % 10); break;
+    case 4: displayCharacter(C); break;
+    case 6: displayDigit(1); break;
+    case 8: displayDigit((shownHumidity / 10) % 10); break;
+    case 10: displayDigit(shownHumidity % 10); break;
+    case 12: displayCharacter(percent); break;
+    default: lc.clearDisplay(0); break;
+  }
+  started = now;
+  hold = duration[frame];
+  frame = (frame + 1) % (sizeof(duration) / sizeof(duration[0]));
 }
 
 void displayDigit(int digit) {
