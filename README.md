@@ -78,4 +78,28 @@ tail -f ~/Projects/arduino_weatherstation/weatherstation.log
 	•	Control Center → http://localhost:9021
 	•	Elasticsearch → http://localhost:9200
 
-Do you also want me to include in this README a **quick section showing the `weatherstation.service` unit file** so the setup is self-contained?
+---
+
+## 6. Прошивки плат и схема (добавлено 31.12.2026)
+
+**Зачем:** до 31.12.2026 скетчи лежали в одном экземпляре на OptiPlex вне git, и собрать проект из репозитория было нельзя (TD-527).
+
+DHT11 → Arduino UNO → USB → компьютер (`read_arduino.py`) → USB → Arduino Nano → матрица 8×8. Параллельно запись в CSV и Kafka.
+
+| Плата | Скетч | Подключение | Библиотеки |
+|---|---|---|---|
+| UNO, датчик | `arduino/sensor` | DHT11 на выводе 7; порт `/dev/ttyACM0` | DHT sensor library 1.4.6, Adafruit Unified Sensor 1.1.15 |
+| Nano, экран | `arduino/display` | MAX7219: DIN 11, CLK 13, LOAD 10; порт `/dev/ttyUSB1` | LedControl 1.0.6 |
+
+Пробные скетчи: `arduino/extras`. Проверка экрана без датчика: `arduino/display/tools/send_to_matrix.py`.
+
+```bash
+arduino-cli compile --fqbn arduino:avr:uno  arduino/sensor
+arduino-cli compile --fqbn arduino:avr:nano arduino/display
+arduino-cli upload -p /dev/ttyACM0 --fqbn arduino:avr:uno arduino/sensor
+```
+
+Служба: `deploy/weatherstation.service`, снята с OptiPlex, там она выключена.
+
+**Проверено 31.12.2026:** скетчи датчика и экрана собираются (ядро arduino:avr 1.8.6). На платы не заливались.
+**Откат:** `git revert` коммита; работающий сбор от этих файлов не зависит.

@@ -1,0 +1,15 @@
+[Unit]
+Description=Arduino Weatherstation Data Collector
+After=docker.service
+Requires=docker.service
+
+[Service]
+User=user
+WorkingDirectory=/home/user/Projects/arduino-weatherstation
+ExecStart=/home/user/Projects/arduino-weatherstation/run_arduino_temp.sh
+Restart=always
+RestartSec=5
+Environment="PATH=/home/user/Projects/arduino-weatherstation/venv/bin:/usr/bin:/bin"
+
+[Install]
+WantedBy=multi-user.target
