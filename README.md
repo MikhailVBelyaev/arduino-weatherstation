@@ -1,105 +1,128 @@
+# Метеостанция Arduino
 
-# Arduino Weatherstation 🌡️
+DHT11 → Arduino UNO → USB → компьютер с Python и SQLite → USB → Arduino Nano с матрицей 8×8. Nano подключается по желанию. Последний замер, история и свежесть данных доступны по локальному HTTP.
 
-This project collects temperature & humidity from Arduino (DHT11) → sends data to Kafka → processes with ksqlDB → and visualizes in Grafana.
+## Быстрый запуск на Linux, macOS и Windows
 
----
+Нужен Python 3.9 или новее. Выполняйте команды из корня репозитория. Один раз создайте окружение и установите pyserial.
 
-## 1. Start infrastructure
+Linux и macOS:
 
-Run the Kafka + Confluent stack:
-
-```bash
-docker compose up -d
-
-This starts Zookeeper, Kafka (localhost:9092), Schema Registry, ksqlDB, Elasticsearch, Grafana, and Control Center.
-
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r station/requirements.txt
 ```
 
-2. Create Kafka topic
+Windows PowerShell:
 
-Create the topic for Arduino data:
-
-docker exec -it kafka kafka-topics \
-  --create --topic arduino_temp_hum_sensor_1 \
-  --partitions 1 --replication-factor 1 \
-  --bootstrap-server localhost:9092
-
-
-⸻
-
-3. Define streams in ksqlDB
-
-Open ksqlDB CLI:
-
-docker compose exec ksqldb-cli ksql http://ksqldb-server:8088
-
-Run:
-
-```SQL
-CREATE STREAM arduino_temp_hum_sensor_1_stream (
-  timestamp VARCHAR,
-  temperature DOUBLE,
-  humidity DOUBLE
-) WITH (
-  KAFKA_TOPIC='arduino_temp_hum_sensor_1',
-  VALUE_FORMAT='JSON',
-  PARTITIONS=1
-);
-
-CREATE TABLE sensor_stats_per_hour AS
-SELECT SUBSTRING(CAST(PARSE_TIMESTAMP(timestamp,'yyyy-MM-dd''T''HH:mm:ss.SSSSSS') AS STRING),1,13) AS hour,
-       COUNT(*) AS messages,
-       AVG(temperature) AS avg_temp,
-       AVG(humidity) AS avg_hum
-FROM arduino_temp_hum_sensor_1_stream
-GROUP BY SUBSTRING(CAST(PARSE_TIMESTAMP(timestamp,'yyyy-MM-dd''T''HH:mm:ss.SSSSSS') AS STRING),1,13)
-EMIT CHANGES;
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r station/requirements.txt
 ```
 
-4. Run Arduino collector
+Подключите UNO и, если нужен экран, Nano с указанными ниже скетчами. Каждый запуск выполняется одной командой:
 
-The Python script read_arduino.py is managed by systemd as weatherstation.service.
+| Система | С платами | Без плат |
+| --- | --- | --- |
+| Linux | `.venv/bin/python -m station` | `python3 -m station --simulate` |
+| macOS | `.venv/bin/python -m station` | `python3 -m station --simulate` |
+| Windows PowerShell | `.\.venv\Scripts\python.exe -m station` | `py -3 -m station --simulate` |
 
-Restart or check logs:
+Симуляция использует синтетические значения и работает без установки pyserial. Нажмите Ctrl+C для остановки. В браузере откройте `http://127.0.0.1:8765/health` и `http://127.0.0.1:8765/latest`. Для запуска с платой на Linux пользователю нужен доступ к USB-порту. Перед запуском закройте монитор порта, если он открыт для этой платы.
 
-sudo systemctl restart weatherstation.service
-journalctl -u weatherstation.service -f
+## Сбор, SQLite и HTTP
 
-Logs are also written to:
+**Зачем.** Станция собирает данные без ручного выбора порта. Сбой USB не мешает читать уже записанную историю.
 
-tail -f ~/Projects/arduino_weatherstation/weatherstation.log
+**Как работает.** Сборщик открывает перечисленные pyserial USB-порты со скоростью 9600 и распознаёт роли по полным строкам. ОС должна показывать USB-идентификатор порта. Открытие порта может перезапустить подключённую Arduino. Берётся по одной плате каждой роли. После отключения поиск продолжается, а порт может получить новое имя. Если Nano подключился позже, он получает последний замер текущего запуска, если тот помещается в диапазон экрана. С обновлённой прошивкой Nano подтверждает присутствие каждые две секунды. SQLite сохраняет отдельные замеры с одинаковыми значениями в разное время и пропускает точные повторы по устройству, UTC-времени и обоим значениям. UNO передаёт без времени и счётчика, поэтому различить два отдельных получения одинаковой строки можно только по времени приёма.
 
+| Запрос | Ответ |
+| --- | --- |
+| `GET /latest` | Последняя сохранённая запись выбранного устройства по времени замера или 404. |
+| `GET /history?hours=24` | Массив записей от старых к новым. По умолчанию 24 часа. Допускаются дробные значения, больше 0 и до 168 включительно. Некорректное значение даёт 400. |
+| `GET /health` | 200 `ok` после свежего замера. 503 `waiting` до первого замера текущего запуска, затем 503 `stale`, если превышен порог свежести или прошло ровно столько же. Импортированные данные не меняют статус. В ответе есть время и возраст последнего принятого замера. |
 
-⸻
+Поля записи: `id`, `device`, `ts` (UTC ISO 8601 с `Z`), `temperature_c`, `humidity_pct`. HTTP по умолчанию слушает локальный интерфейс. При явной смене хоста учитывайте, что у HTTP нет аутентификации.
 
-5. Dashboards
-	•	Grafana → http://localhost:3000 (user/pass: user)
-	•	Control Center → http://localhost:9021
-	•	Elasticsearch → http://localhost:9200
+| Переменная | По умолчанию и назначение |
+| --- | --- |
+| `STATION_DB` | `data/weatherstation.sqlite3`, путь к базе |
+| `STATION_DEVICE` | `dht11` для USB и импорта, `dht11-simulated` для симуляции. Логическое имя без `/`. |
+| `STATION_HTTP_HOST` | `127.0.0.1`, адрес привязки HTTP |
+| `STATION_HTTP_PORT` | `8765`, порт HTTP |
+| `STATION_STALE_SECONDS` | `30`, порог свежести в секундах |
+| `STATION_DISPLAY` | `1`, укажите `0`, чтобы отключить вывод на Nano |
+| `STATION_SIM_INTERVAL` | `2`, интервал синтетических замеров в секундах |
+| `STATION_KAFKA_BROKERS` | Пусто, для включения укажите список брокеров через запятую |
 
----
+В Linux и macOS задавайте переменные через `export`, в PowerShell через `$env:ИМЯ`.
 
-## 6. Прошивки плат и схема (добавлено 31.12.2026)
+**Как проверено.** Тесты имитируют порты с разными именами, неполные строки, отключение и переподключение, работу без экрана и запуск симуляции. Обработчик HTTP проверяется без сокета. Тесты проверяют свежесть после паузы, выборку истории и уникальность SQLite.
 
-**Зачем:** до 31.12.2026 скетчи лежали в одном экземпляре на OptiPlex вне git, и собрать проект из репозитория было нельзя (TD-527).
+**Откат.** Остановите `python -m station`. База остаётся в `STATION_DB`. Чтобы остановить только симуляцию, завершите процесс с `--simulate`.
 
-DHT11 → Arduino UNO → USB → компьютер (`read_arduino.py`) → USB → Arduino Nano → матрица 8×8. Параллельно запись в CSV и Kafka.
+## Импорт старых CSV
+
+**Зачем.** Перенести архив в SQLite с возможностью повторно безопасно запустить импорт.
+
+**Как работает.** Команда принимает колонки `timestamp,temperature,humidity`, пропускает пустые строки и повторные заголовки. Записи с часовым поясом переводятся в UTC. Для старого времени без пояса укажите смещение, действовавшее в момент записи. По умолчанию оно равно `+00:00`. Если смещение менялось, импортируйте периоды отдельными файлами. Используйте то же `STATION_DEVICE`, что у сборщика. Вся загрузка одного файла откатывается при ошибке в строке. Если импорт держит блокировку записи дольше пяти секунд, работающий сборщик после короткой паузы повторяет запись того же замера с исходным временем. Пока замер ждёт записи, опрос USB и обновление экрана приостанавливаются. HTTP продолжает обслуживать запросы, а `/health` оценивает свежесть последнего сохранённого замера. Остановка сборщика прерывает повторы. Другие процессы подчиняются своим настройкам ожидания SQLite.
+
+```sh
+python3 -m station --import-csv path/to/archive.csv --utc-offset=+00:00
+```
+
+В Windows замените `python3` на `py -3`.
+
+**Как проверено.** Тесты запускают команду дважды с повторным заголовком и разными форматами времени одного замера. Отдельные тесты проверяют откат файла с повреждённой строкой и запись замера после снятия блокировки параллельным CSV-импортом. Тест блокировки использует две SQLite-сессии и проверяет ответы API до завершения импорта без сетевого сокета.
+
+**Откат.** Перед импортом в рабочую базу сохраните её резервную копию при остановленном сборщике. Для отмены остановите сборщик и восстановите копию или переключите `STATION_DB` на неё. Если вернулись к версии сборщика без повторов записи, запускайте импорт при остановленном сборщике. Чтобы попробовать импорт отдельно, задайте другой `STATION_DB`.
+
+## Дополнительный выход Kafka
+
+**Зачем.** Передать новые замеры подписчикам Kafka, продолжая локальный сбор при сбое брокера.
+
+**Как работает.** Для Kafka отдельно установите `kafka-python` в то же окружение и при запуске задайте `STATION_KAFKA_BROKERS`. Сначала замер фиксируется в SQLite. Фоновая очередь затем пытается отправить два JSON-события в `sensors.v1` с ключом `weather/<device>`. У обоих `schema` равно 1, `source` равно `weather`, `device` берётся из настроек, `ts` записывается в UTC с `Z`, `value` содержит число, а `metric` принимает значения `temperature_c` и `humidity_pct`. Для строки SQLite с номером `id` значения `seq` равны `2 × id − 1` и `2 × id`. Отправка выполняется по возможности. При ошибке брокера, переполнении очереди или при остановке часть событий может не уйти. Повторной отправки истории из базы нет. Если заданы брокеры, симуляция тоже публикует события, а CSV-импорт пишет только в SQLite.
+
+**Как проверено.** Подставной Kafka-производитель проверяет схему, ключ и тему. Тест имитирует сбой подключения, проверяет сохранение в SQLite и публикацию следующего замера.
+
+**Откат.** Уберите `STATION_KAFKA_BROKERS` из окружения и перезапустите сборщик.
+
+## Прошивки
 
 | Плата | Скетч | Подключение | Библиотеки |
 |---|---|---|---|
-| UNO, датчик | `arduino/sensor` | DHT11 на выводе 7; порт `/dev/ttyACM0` | DHT sensor library 1.4.6, Adafruit Unified Sensor 1.1.15 |
-| Nano, экран | `arduino/display` | MAX7219: DIN 11, CLK 13, LOAD 10; порт `/dev/ttyUSB1` | LedControl 1.0.6 |
+| UNO | `arduino/sensor` | DHT11 на выводе 7 | DHT sensor library 1.4.6, Adafruit Unified Sensor 1.1.15 |
+| Nano | `arduino/display` | MAX7219, DIN 11, CLK 13, LOAD 10 | LedControl 1.0.6 |
 
-Пробные скетчи: `arduino/extras`. Проверка экрана без датчика: `arduino/display/tools/send_to_matrix.py`.
+**Зачем.** UNO ограничивает частоту ошибок. Nano может принимать новые замеры прямо во время показа.
 
-```bash
-arduino-cli compile --fqbn arduino:avr:uno  arduino/sensor
+**Как работает.** UNO ждёт 10 секунд после каждого чтения, включая ошибку. Строки `Humidity: … % Temperature: … *C` и `Failed to read from DHT sensor!` сохранены. Nano принимает прежнюю команду `T:<целое> H:<целое>` и сообщает `WEATHER DISPLAY 1`. До первой команды экран пуст. Цикл показа переключает кадры по `millis()` и берёт свежие числа на следующем цикле. Показываются температуры от 0 до 99 °C, с отбрасыванием дробной части, и влажность до 100%. Замеры вне диапазона показа остаются в SQLite.
+
+**Как проверено.** Тесты C++ с подставными часами, датчиком, портом и матрицей проверяют паузу при ошибке, строки протокола, чтение во время показа и влажность 100%. Arduino CLI и платы в этой сессии недоступны. Для сборки с установленными библиотеками выполните:
+
+```sh
+arduino-cli compile --fqbn arduino:avr:uno arduino/sensor
 arduino-cli compile --fqbn arduino:avr:nano arduino/display
-arduino-cli upload -p /dev/ttyACM0 --fqbn arduino:avr:uno arduino/sensor
 ```
 
-Служба: `deploy/weatherstation.service`, снята с OptiPlex, там она выключена.
+**Откат.** Соберите и загрузите прежние скетчи из исходной версии проекта. Прежний Nano принимает команды вручную, а для автоматического обнаружения в `station` нужен новый скетч.
 
-**Проверено 31.12.2026:** скетчи датчика и экрана собираются (ядро arduino:avr 1.8.6). На платы не заливались.
-**Откат:** `git revert` коммита; работающий сбор от этих файлов не зависит.
+## Примеры служб и проверки
+
+**Зачем.** Запускать сборщик при входе пользователя на Linux или macOS.
+
+**Как работает.** Сначала выполните быстрый запуск вручную и остановите его. Для systemd скопируйте `deploy/weatherstation-station.service` в `~/.config/systemd/user/`, поправьте пути при необходимости и выполните `systemctl --user daemon-reload` и `systemctl --user enable --now weatherstation-station.service`. Для launchd замените `/ABSOLUTE/PATH/weatherstation` на абсолютный путь к репозиторию, сохраните копию `deploy/org.weatherstation.station.plist` в `~/Library/LaunchAgents/` и выполните `launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/org.weatherstation.station.plist"`.
+
+**Как проверено.** Тесты запускаются без платы и без сети. Для проверки циклов прошивок нужен компилятор C++ в PATH, по умолчанию `c++`. При его отсутствии эти два теста пропускаются. Службы приведены как примеры и не устанавливались.
+
+```sh
+python3 -m unittest discover -s station/tests -v
+```
+
+В Windows замените `python3` на `py -3`.
+
+**Откат.** Для systemd выполните `systemctl --user disable --now weatherstation-station.service`. Для launchd выполните `launchctl bootout "gui/$(id -u)/org.weatherstation.station"`. После этого можно удалить установленные копии файлов служб.
+
+## История проекта
+
+`read_arduino.py` и `deploy/weatherstation.service` сохранены для истории. Для нового запуска используйте `station`. Учебный стенд Confluent описан в `docs/index.rst` и `report_m10.md`. Сверка прежнего состояния с кодом приведена в [аудите от 31.12.2026](docs/AUDIT-2026-12-31.md).

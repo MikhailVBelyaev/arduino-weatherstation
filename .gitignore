@@ -9,6 +9,7 @@ __pycache__/
 
 # Virtual environment
 venv/
+.venv/
 .env/
 
 # Logs
@@ -17,6 +18,8 @@ weatherstation.log
 
 # Data files
 *.csv
+*.sqlite3
+*.sqlite3-*
 
 # Jupyter / VSCode
 .ipynb_checkpoints/

@@ -1,0 +1,13 @@
+[Unit]
+Description=Arduino weather station
+
+[Service]
+Type=simple
+WorkingDirectory=%h/weatherstation
+ExecStart=%h/weatherstation/.venv/bin/python -m station
+Environment=STATION_DB=%h/weatherstation/data/weatherstation.sqlite3
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
